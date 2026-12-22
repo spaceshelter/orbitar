@@ -44,6 +44,7 @@
 1. MEDIA_HOSTING_URL - адрес хостинга изображений: e.g. https://orbitar.media
 2. MEDIA_HOSTING_CLIENT_ID - авторизация загрузки
 3. MEDIA_HOSTING_DIMS_AES_KEY - ключ для расшифровки размеров изображений
+4. MEDIA_UPLOAD_URL (только .env, опционально) - куда Caddy отправляет загрузки, если не на MEDIA_HOSTING_URL (например, напрямую на origin, минуя CDN)
 
 
 ### Настройка локального https (опционально)
