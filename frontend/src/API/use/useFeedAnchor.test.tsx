@@ -10,9 +10,9 @@ import { ApplyFresh, findAnchor, useFeedAnchor } from './useFeedAnchor'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const mockAppState: { previousPath: { current?: string } } = { previousPath: {} }
+const mockAppState: { previousPath: { current?: string; isForward?: boolean } } = { previousPath: {} }
 let mockNavigationType = 'POP'
-let mockLocation = { key: 'feed' }
+let mockLocation = { key: 'feed', pathname: '/all', search: '' }
 
 jest.mock('../../AppState/AppState', () => ({ useAppState: () => mockAppState }))
 jest.mock('react-router-dom', () => ({
@@ -118,9 +118,9 @@ describe('useFeedAnchor', () => {
   }
 
   beforeEach(() => {
-    mockAppState.previousPath.current = '/s/site/p2'
+    mockAppState.previousPath = { current: '/s/site/p2', isForward: false }
     mockNavigationType = 'POP'
-    mockLocation = { key: 'feed' }
+    mockLocation = { key: 'feed', pathname: '/all', search: '' }
     ;(startFeedTransition as jest.Mock).mockReset().mockReturnValue(null)
     window.scrollBy = jest.fn()
     window.scrollTo = jest.fn()
@@ -184,6 +184,13 @@ describe('useFeedAnchor', () => {
     expectNoScrolling()
   })
 
+  test('does nothing after going forward from a post', () => {
+    mockAppState.previousPath.isForward = true
+    render()
+    freshFeed([[2, 700, 900]])
+    expectNoScrolling()
+  })
+
   test("does nothing when the previous page wasn't a post", () => {
     mockAppState.previousPath.current = '/u/someone'
     render()
@@ -208,7 +215,7 @@ describe('useFeedAnchor', () => {
 
   test('opens another page of the feed normally after a failed request', () => {
     render()
-    mockLocation = { key: 'page 2' }
+    mockLocation = { key: 'page 2', pathname: '/all', search: '?page=2' }
     render()
     freshFeed([[2, 700, 900]])
     expectNoScrolling()
@@ -252,6 +259,14 @@ describe('useFeedAnchor', () => {
 
     test("keeps it when the post isn't in this feed", async () => {
       show([[1, -900, -100]])
+      render()
+      await frames()
+      expectNoScrolling()
+    })
+
+    test('keeps it after going forward from the post', async () => {
+      mockAppState.previousPath.isForward = true
+      show([[2, -900, -100]])
       render()
       await frames()
       expectNoScrolling()
@@ -329,6 +344,27 @@ describe('useFeedAnchor', () => {
       act(() => root.unmount())
       expect(skip).toHaveBeenCalled()
       root = createRoot(container)
+    })
+
+    test("doesn't show the old page when another page of the feed is opened before the swap", () => {
+      render()
+      const update = jest.fn(() => show([[2, 700, 900]]))
+      act(() => apply.current?.(update))
+      mockLocation = { key: 'page 2', pathname: '/all', search: '?page=2' }
+      render()
+      act(() => swap())
+      expect(update).not.toHaveBeenCalled()
+      expectNoScrolling()
+    })
+
+    test('shows the fresh feed when the same page is opened again before the swap', () => {
+      render()
+      const update = jest.fn(() => show([[2, 700, 900]]))
+      act(() => apply.current?.(update))
+      mockLocation = { key: 'again', pathname: '/all', search: '' }
+      render()
+      act(() => swap())
+      expect(update).toHaveBeenCalledTimes(1)
     })
 
     test("doesn't scroll the next page when the feed is left before the swap", () => {

@@ -88,15 +88,15 @@ function scrollUnder(id: number) {
 }
 
 /**
- * Corrects the scroll position that the browser restores after going back. It does that before the first frame, but the
- * page can be shorter than it was:
- * - What was unfolded in the feed is folded again, so the opened post can be off screen.
+ * Corrects the scroll position that the browser restores after Back or Forward. It does that before the first frame, but
+ * the page can be shorter than it was:
+ * - What was unfolded in the feed is folded again, so the opened post can be off screen (corrected only after Back).
  * - Long posts are cut right after they are added to the page. Firefox restores the position before that and then
  *   changes it to follow the content (scroll anchoring).
  */
-function useRestoredScroll(isBack: boolean, opened: { id: number | null }) {
+function useRestoredScroll(isRestored: boolean, opened: { id: number | null }) {
   useLayoutEffect(() => {
-    if (!isBack) {
+    if (!isRestored) {
       return
     }
     const openedId = opened.id
@@ -121,7 +121,7 @@ function useRestoredScroll(isBack: boolean, opened: { id: number | null }) {
       cancelAnimationFrame(frame)
       reset()
     }
-  }, [isBack, opened])
+  }, [isRestored, opened])
 }
 
 /**
@@ -130,16 +130,19 @@ function useRestoredScroll(isBack: boolean, opened: { id: number | null }) {
  */
 export function useFeedAnchor(): MutableRefObject<ApplyFresh | undefined> {
   const { previousPath } = useAppState()
-  const { key } = useLocation()
+  const { key, pathname, search } = useLocation()
   const navigationType = useNavigationType()
 
-  const [isBack] = useState(navigationType === 'POP')
+  const [isRestored] = useState(navigationType === 'POP')
   // only for the history entry this feed was opened with, and only for its first fresh feed
   const [opened] = useState(() => ({
-    id: isBack ? extractPost(previousPath.current || '') : null,
+    id: isRestored && !previousPath.isForward ? extractPost(previousPath.current || '') : null,
     key,
   }))
-  useRestoredScroll(isBack, opened)
+  useRestoredScroll(isRestored, opened)
+
+  const page = useRef('')
+  page.current = pathname + search
 
   const transition = useRef<ReturnType<typeof startFeedTransition>>(null)
   const applyFresh = useRef<ApplyFresh>()
@@ -152,9 +155,10 @@ export function useFeedAnchor(): MutableRefObject<ApplyFresh | undefined> {
       update()
       return
     }
+    const startPage = page.current
     const swap = () => {
-      // the animation starts with a delay, the user may have left the feed by then
-      if (applyFresh.current) {
+      // the animation starts with a delay, the user may have left the feed or opened another page of it by then
+      if (applyFresh.current && page.current === startPage) {
         swapFeed(openedId, update)
       }
     }
