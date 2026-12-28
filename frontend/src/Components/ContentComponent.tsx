@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { PollComponent } from '@components/Poll/PollComponent'
 import Button from '@ui/Button'
@@ -770,7 +770,8 @@ export default function ContentComponent(props: ContentComponentProps) {
     return false
   }
 
-  useEffect(() => {
+  // before the content is shown: cutting it later shifts everything below and breaks scroll restoration
+  useLayoutEffect(() => {
     const content = contentDiv.current
     if (!content) {
       return
