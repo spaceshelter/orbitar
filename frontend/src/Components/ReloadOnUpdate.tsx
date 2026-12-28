@@ -12,7 +12,7 @@ import { useAppState } from '../AppState/AppState'
  * if no post id is found, returns null
  * @param path
  */
-function extractPost(path: string) {
+export function extractPost(path: string) {
   const postMatch = path.match(/\/p(\d+)/)
   if (postMatch) {
     return parseInt(postMatch[1])

@@ -11,6 +11,7 @@ import MediaUploader, { MediaUploaderProps } from '../Components/MediaUploader';
 import { themes } from '../theme';
 import { SiteWithUserInfo } from '../Types/SiteInfo';
 import { UserInfo } from '../Types/UserInfo';
+import { trackPreviousPath } from '../Utils/previousPath';
 
 export enum AppLoadingState {
     loading,
@@ -93,6 +94,8 @@ export class AppState {
     zoomedImg: ZoomedImg | null = null;
 
     browserHistory = createBrowserHistory();
+    // has to be created before the router to be up to date when a page renders
+    readonly previousPath = trackPreviousPath(this.browserHistory);
     router = new RouterStore(this.browserHistory);
 
     readonly api: APIHelper;

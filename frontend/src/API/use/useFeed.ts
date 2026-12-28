@@ -5,6 +5,7 @@ import { FeedSorting } from '../../Types/FeedSortingSettings'
 import { PostInfo } from '../../Types/PostInfo'
 import { useCache } from './useCache'
 import { useConditional } from './useConditional'
+import { ApplyFresh } from './useFeedAnchor'
 import { usePrevious } from './usePrevious'
 
 export type FeedType = 'all' | 'subscriptions' | 'site' | 'watch' | 'watch-all' | 'user-profile'
@@ -17,6 +18,7 @@ export function useFeed(
   setSorting?: (sorting: FeedSorting) => void,
   sorting?: FeedSorting,
   filter?: string,
+  applyFresh?: { current?: ApplyFresh },
 ) {
   const api = useAPI()
   const [cachedPosts, setCachedPosts] = useCache<PostInfo[]>('feed', [id, feedType, page, perpage])
@@ -44,6 +46,15 @@ export function useFeed(
     }
   }, [posts])
 
+  const showFresh = (freshPosts: PostInfo[]) => {
+    const update = () => setPosts(freshPosts)
+    if (applyFresh?.current) {
+      applyFresh.current(update)
+    } else {
+      update()
+    }
+  }
+
   useEffect(() => {
     setLoading(true)
     if (feedType === 'site') {
@@ -54,7 +65,7 @@ export function useFeed(
 
           setError(undefined)
           setLoading(false)
-          setPosts(result.posts)
+          showFresh(result.posts)
           const pages = Math.floor((result.total - 1) / perpage) + 1
           setPages(pages)
           setSorting?.(result.sorting)
@@ -71,7 +82,7 @@ export function useFeed(
 
           setError(undefined)
           setLoading(false)
-          setPosts(result.posts)
+          showFresh(result.posts)
           const pages = Math.floor((result.total - 1) / perpage) + 1
           setPages(pages)
           setSorting?.(result.sorting)
@@ -88,7 +99,7 @@ export function useFeed(
 
           setError(undefined)
           setLoading(false)
-          setPosts(result.posts)
+          showFresh(result.posts)
           const pages = Math.floor((result.total - 1) / perpage) + 1
           setPages(pages)
           setSorting?.(result.sorting)
@@ -105,7 +116,7 @@ export function useFeed(
 
           setError(undefined)
           setLoading(false)
-          setPosts(result.posts)
+          showFresh(result.posts)
           const pages = Math.floor((result.total - 1) / perpage) + 1
           setPages(pages)
         })
@@ -121,7 +132,7 @@ export function useFeed(
 
           setError(undefined)
           setLoading(false)
-          setPosts(result.posts)
+          showFresh(result.posts)
           const pages = Math.floor((result.total - 1) / perpage) + 1
           setPages(pages)
         })

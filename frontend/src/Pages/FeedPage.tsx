@@ -6,6 +6,7 @@ import { observer } from 'mobx-react-lite'
 
 import { APIError } from '../API/APIBase'
 import { FeedType, useFeed } from '../API/use/useFeed'
+import { useFeedAnchor } from '../API/use/useFeedAnchor'
 import { useAPI, useAppState } from '../AppState/AppState'
 import { LARGE_AUTO_CUT, SMALL_AUTO_CUT } from '../Components/ContentComponent'
 import Paginator from '../Components/Paginator'
@@ -45,6 +46,7 @@ const FeedPage = observer(() => {
   const page = parseInt(search.get('page') || '1')
 
   const [sorting, setSorting] = useState<FeedSorting>()
+  const applyFresh = useFeedAnchor()
   const { posts, loading, pages, error, updatePost, setLoading } = useFeed(
     site,
     feedType,
@@ -52,6 +54,8 @@ const FeedPage = observer(() => {
     perpage,
     setSorting,
     sorting,
+    undefined,
+    applyFresh,
   )
 
   useEffect(() => {
