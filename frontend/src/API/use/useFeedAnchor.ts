@@ -1,4 +1,4 @@
-import { MutableRefObject, useEffect, useRef, useState } from 'react'
+import { MutableRefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 
 import { flushSync } from 'react-dom'
@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom'
 import { useAppState } from '../../AppState/AppState'
 import { extractPost } from '../../Components/ReloadOnUpdate'
 import { scrollUnderTopbar } from '../../Utils/utils'
-import { cardId, feedCardElements, FeedCards, isOnScreen, readFeedCards } from './feedCards'
+import { cardId, feedCardElements, FeedCards, readFeedCards } from './feedCards'
 import { startFeedTransition } from './feedTransition'
 
 /** Shows the fresh feed by calling `update`. */
@@ -45,7 +45,8 @@ export function findAnchor(
     return { keep: 'pageTop' }
   }
   const box = old.boxes.get(above)
-  return { keep: box && isOnScreen(box, view.top, view.bottom) ? 'bottom' : 'underTopbar', id: above }
+  // below the screen means that the user has scrolled up in the meantime
+  return { keep: box && box.bottom > view.top ? 'bottom' : 'underTopbar', id: above }
 }
 
 function scrollToAnchor(anchor: Anchor, old: FeedCards) {
@@ -81,6 +82,31 @@ function swapFeed(openedId: number, update: () => void) {
 }
 
 /**
+ * Long posts are cut right after they are added to the page. Firefox restores the scroll position before that and then
+ * changes it to follow the content (scroll anchoring), so the user lands on another post.
+ */
+function useStableScrollRestoration(isBack: boolean) {
+  useLayoutEffect(() => {
+    if (!isBack) {
+      return
+    }
+    const { style } = document.documentElement
+    const reset = () => {
+      style.overflowAnchor = ''
+    }
+    style.overflowAnchor = 'none'
+    // the second frame starts after the first one with the cut posts has been shown
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(reset)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      reset()
+    }
+  }, [isBack])
+}
+
+/**
  * After going back from a post to the feed, keeps that post in place when the fresh feed replaces the cached one.
  * Pass the result to `useFeed`.
  */
@@ -94,6 +120,8 @@ export function useFeedAnchor(): MutableRefObject<ApplyFresh | undefined> {
     id: navigationType === 'POP' ? extractPost(previousPath.current || '') : null,
     key,
   }))
+
+  useStableScrollRestoration(navigationType === 'POP')
 
   const transition = useRef<ReturnType<typeof startFeedTransition>>(null)
   const applyFresh = useRef<ApplyFresh>()

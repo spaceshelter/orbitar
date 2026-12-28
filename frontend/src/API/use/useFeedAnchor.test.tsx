@@ -59,6 +59,15 @@ describe('findAnchor', () => {
     expect(findAnchor(3, scrolled, [2, 4], view)).toEqual({ keep: 'underTopbar', id: 2 })
   })
 
+  test("doesn't scroll down to a post below the screen", () => {
+    const scrolledUp = feed([
+      [1, 100, 800],
+      [2, 900, 1100],
+      [3, 1164, 1300],
+    ])
+    expect(findAnchor(3, scrolledUp, [1, 2], view)).toEqual({ keep: 'bottom', id: 2 })
+  })
+
   test('never picks a post below', () => {
     expect(findAnchor(3, old, [4, 8], view)).toEqual({ keep: 'pageTop' })
   })
@@ -210,6 +219,34 @@ describe('useFeedAnchor', () => {
     act(() => root.unmount())
     expect(apply.current).toBeUndefined()
     root = createRoot(container)
+  })
+
+  describe('scroll anchoring', () => {
+    const { style } = document.documentElement
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+
+    test('is off until the cached feed is shown', async () => {
+      render()
+      expect(style.overflowAnchor).toBe('none')
+      await frame()
+      await frame()
+      await frame()
+      expect(style.overflowAnchor).toBe('')
+    })
+
+    test('is on again when the feed is left early', () => {
+      render()
+      act(() => root.unmount())
+      expect(style.overflowAnchor).toBe('')
+      root = createRoot(container)
+    })
+
+    test('stays on unless we came back', () => {
+      style.overflowAnchor = ''
+      mockNavigationType = 'PUSH'
+      render()
+      expect(style.overflowAnchor).toBe('')
+    })
   })
 
   describe('with animation', () => {
