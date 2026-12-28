@@ -221,6 +221,51 @@ describe('useFeedAnchor', () => {
     root = createRoot(container)
   })
 
+  describe('restored position', () => {
+    // what was unfolded in the feed is folded again after going back, so the browser may restore a wrong position
+    const frames = async () => {
+      for (let i = 0; i < 3; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      }
+    }
+    const openedCard = () => feedElement.querySelector('[data-post-id="2"]')
+
+    test.each([
+      ['above', -900, -100],
+      ['below', 900, 1100],
+    ])('shows the opened post when it is %s the screen', async (_, top, bottom) => {
+      show([[2, top, bottom]])
+      ;(scrollUnderTopbar as jest.Mock).mockImplementation(() => show([[2, 69, 269]]))
+      const card = openedCard()
+      render()
+      await frames()
+      expect(scrollUnderTopbar).toHaveBeenCalledTimes(1)
+      expect(scrollUnderTopbar).toHaveBeenCalledWith(card)
+    })
+
+    test('keeps it when the opened post is on the screen', async () => {
+      show([[2, -300, 100]])
+      render()
+      await frames()
+      expectNoScrolling()
+    })
+
+    test("keeps it when the post isn't in this feed", async () => {
+      show([[1, -900, -100]])
+      render()
+      await frames()
+      expectNoScrolling()
+    })
+
+    test("doesn't scroll when the feed is opened with a link", async () => {
+      mockNavigationType = 'PUSH'
+      show([[2, -900, -100]])
+      render()
+      await frames()
+      expectNoScrolling()
+    })
+  })
+
   describe('scroll anchoring', () => {
     const { style } = document.documentElement
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))

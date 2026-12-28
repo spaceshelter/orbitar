@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom'
 import { useAppState } from '../../AppState/AppState'
 import { extractPost } from '../../Components/ReloadOnUpdate'
 import { scrollUnderTopbar } from '../../Utils/utils'
-import { cardId, feedCardElements, FeedCards, readFeedCards } from './feedCards'
+import { cardId, feedCardElements, FeedCards, isOnScreen, readFeedCards } from './feedCards'
 import { startFeedTransition } from './feedTransition'
 
 /** Shows the fresh feed by calling `update`. */
@@ -49,6 +49,8 @@ export function findAnchor(
   return { keep: box && box.bottom > view.top ? 'bottom' : 'underTopbar', id: above }
 }
 
+const topbarHeight = () => document.getElementById('topbar')?.offsetHeight || 0
+
 function scrollToAnchor(anchor: Anchor, old: FeedCards) {
   if (anchor.keep === 'pageTop') {
     window.scrollTo({ top: 0 })
@@ -56,10 +58,7 @@ function scrollToAnchor(anchor: Anchor, old: FeedCards) {
   }
   const { id, keep } = anchor
   if (keep === 'underTopbar') {
-    const card = feedCardElements().find((element) => cardId(element) === id)
-    if (card) {
-      scrollUnderTopbar(card)
-    }
+    scrollUnder(id)
     return
   }
   const before = old.boxes.get(id)
@@ -74,36 +73,55 @@ function swapFeed(openedId: number, update: () => void) {
   const old = readFeedCards()
   // the new cards have to be in the page before they can be measured
   flushSync(update)
-  const view = { top: document.getElementById('topbar')?.offsetHeight || 0, bottom: window.innerHeight }
+  const view = { top: topbarHeight(), bottom: window.innerHeight }
   const anchor = findAnchor(openedId, old, readFeedCards().order, view)
   if (anchor) {
     scrollToAnchor(anchor, old)
   }
 }
 
+function scrollUnder(id: number) {
+  const card = feedCardElements().find((element) => cardId(element) === id)
+  if (card) {
+    scrollUnderTopbar(card)
+  }
+}
+
 /**
- * Long posts are cut right after they are added to the page. Firefox restores the scroll position before that and then
- * changes it to follow the content (scroll anchoring), so the user lands on another post.
+ * Corrects the scroll position that the browser restores after going back. It does that before the first frame, but the
+ * page can be shorter than it was:
+ * - What was unfolded in the feed is folded again, so the opened post can be off screen.
+ * - Long posts are cut right after they are added to the page. Firefox restores the position before that and then
+ *   changes it to follow the content (scroll anchoring).
  */
-function useStableScrollRestoration(isBack: boolean) {
+function useRestoredScroll(isBack: boolean, opened: { id: number | null }) {
   useLayoutEffect(() => {
     if (!isBack) {
       return
+    }
+    const openedId = opened.id
+    const showOpened = () => {
+      const { boxes } = readFeedCards()
+      const box = openedId === null ? undefined : boxes.get(openedId)
+      if (openedId !== null && box && !isOnScreen(box, topbarHeight(), window.innerHeight)) {
+        scrollUnder(openedId)
+      }
     }
     const { style } = document.documentElement
     const reset = () => {
       style.overflowAnchor = ''
     }
     style.overflowAnchor = 'none'
-    // the second frame starts after the first one with the cut posts has been shown
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(reset)
+    const frame = requestAnimationFrame(() => {
+      // reads the layout with the cut posts, so Firefox has nothing to follow afterwards
+      showOpened()
+      reset()
     })
     return () => {
       cancelAnimationFrame(frame)
       reset()
     }
-  }, [isBack])
+  }, [isBack, opened])
 }
 
 /**
@@ -115,13 +133,13 @@ export function useFeedAnchor(): MutableRefObject<ApplyFresh | undefined> {
   const { key } = useLocation()
   const navigationType = useNavigationType()
 
+  const [isBack] = useState(navigationType === 'POP')
   // only for the history entry this feed was opened with, and only for its first fresh feed
   const [opened] = useState(() => ({
-    id: navigationType === 'POP' ? extractPost(previousPath.current || '') : null,
+    id: isBack ? extractPost(previousPath.current || '') : null,
     key,
   }))
-
-  useStableScrollRestoration(navigationType === 'POP')
+  useRestoredScroll(isBack, opened)
 
   const transition = useRef<ReturnType<typeof startFeedTransition>>(null)
   const applyFresh = useRef<ApplyFresh>()
