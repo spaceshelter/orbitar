@@ -156,7 +156,7 @@ export default function PostComponent(props: PostComponentProps) {
   }, [props.post])
 
   return (
-    <div className={'postComponent ' + styles.post} ref={contentRef}>
+    <div className={'postComponent ' + styles.post} ref={contentRef} data-post-id={props.post.id}>
       <div className={styles.header}>
         <SignatureComponent
           showSite={props.showSite}
