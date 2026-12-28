@@ -208,7 +208,8 @@ describe('startFeedTransition', () => {
   let names: Map<CSSStyleDeclaration, string>
   const nameOf = (element: HTMLElement) => names.get(element.style)
 
-  const animate = jest.fn()
+  const cancel = jest.fn()
+  const animate = jest.fn<Animation, [Keyframe[], KeyframeAnimationOptions]>()
   const skipTransition = jest.fn()
   let finish: () => void
   let isReady: boolean
@@ -243,9 +244,10 @@ describe('startFeedTransition', () => {
       }
       return removeProperty.call(this, name)
     }
-    animate.mockClear()
+    animate.mockReset().mockReturnValue({ cancel } as unknown as Animation)
+    cancel.mockClear()
     skipTransition.mockClear()
-    Element.prototype.animate = animate
+    Element.prototype.animate = animate as unknown as Element['animate']
     isReady = true
     window.matchMedia = jest.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia
     Object.assign(document, {
@@ -327,6 +329,17 @@ describe('startFeedTransition', () => {
         '::view-transition-new(post-3)',
       ]),
     )
+  })
+
+  test('cancels its animations when finished', async () => {
+    // they'd be applied again to a card with the same name, e.g. hide a post that was gone and came back
+    startFeedTransition(() => second.remove())
+    await flush()
+    expect(cancel).not.toHaveBeenCalled()
+    finish()
+    await flush()
+    expect(animate).toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledTimes(animate.mock.calls.length)
   })
 
   test('cleans up when finished', async () => {

@@ -139,8 +139,8 @@ const rgb = (color: string) => (color.match(/[\d.]+/g) || ['0', '0', '0']).slice
 
 const group = (id: number) => `::view-transition-group(post-${id})`
 
-function animatePart(pseudoElement: string, keyframes: Keyframe[], duration: number) {
-  document.documentElement.animate(keyframes, { duration, fill: 'both', easing: 'linear', pseudoElement })
+function animatePart(pseudoElement: string, keyframes: Keyframe[], duration: number): Animation {
+  return document.documentElement.animate(keyframes, { duration, fill: 'both', easing: 'linear', pseudoElement })
 }
 
 function readLayout(card: HTMLElement): Layout {
@@ -188,7 +188,7 @@ function transitionStyles(before: FeedCards, after: FeedCards, tracks: Map<numbe
   return styles.join('\n')
 }
 
-function animateCard(id: number, box: CardBox, track: Track, side: number) {
+function animateCard(id: number, box: CardBox, track: Track, side: number): Animation {
   const keyframes = moments.map((p) => {
     const { x, y } = trackAt(track, p)
     const { blur, dy, alpha } = shadowAt(x)
@@ -197,7 +197,7 @@ function animateCard(id: number, box: CardBox, track: Track, side: number) {
       boxShadow: `0 ${dy}px ${blur}px rgba(0, 0, 0, ${alpha})`,
     }
   })
-  animatePart(group(id), keyframes, MOVE_DURATION)
+  return animatePart(group(id), keyframes, MOVE_DURATION)
 }
 
 /** A post gone from the page collapses to a line, which then shrinks to a dot, like an old TV switching off. */
@@ -206,7 +206,7 @@ function animateGoneCard(
   box: CardBox,
   { gap, side }: Layout,
   closingGap: (p: number) => { top: number; bottom: number },
-) {
+): Animation[] {
   const duration = MOVE_DURATION + SWITCH_OFF_DURATION
   const moved = MOVE_DURATION / duration
   const ink = rgb(getComputedStyle(document.body).color)
@@ -228,15 +228,16 @@ function animateGoneCard(
     { offset: moved + (1 - moved) * 0.75, transform: place(lineTop, LINE, 0.008), opacity: 1 },
     { offset: 1, transform: place(lineTop, LINE, 0.004), opacity: 0 },
   ].map((keyframe) => ({ ...keyframe, backgroundColor: `rgba(${ink}, 1)` }))
-  animatePart(group(id), [...collapse, ...switchOff], duration)
-
   const text = [
     { offset: 0, opacity: 1 },
     { offset: 0.92 * moved, opacity: 1 },
     { offset: moved, opacity: 0 },
     { offset: 1, opacity: 0 },
   ]
-  animatePart(`::view-transition-old(post-${id})`, text, duration)
+  return [
+    animatePart(group(id), [...collapse, ...switchOff], duration),
+    animatePart(`::view-transition-old(post-${id})`, text, duration),
+  ]
 }
 
 /**
@@ -272,6 +273,7 @@ export function startFeedTransition(swap: () => void): { skip: () => void } | nu
   }
 
   const styles = document.createElement('style')
+  const animations: Animation[] = []
   let animate: () => void = () => undefined
 
   const transition = viewDocument.startViewTransition(() => {
@@ -289,21 +291,27 @@ export function startFeedTransition(swap: () => void): { skip: () => void } | nu
       after.boxes.forEach((box, id) => {
         const track = tracks.get(id)
         if (track) {
-          animateCard(id, box, track, layout.side)
+          animations.push(animateCard(id, box, track, layout.side))
         }
         if (!before.boxes.has(id)) {
-          animatePart(`::view-transition-new(post-${id})`, [{ opacity: 0 }, { opacity: 1 }], MOVE_DURATION)
+          animations.push(
+            animatePart(`::view-transition-new(post-${id})`, [{ opacity: 0 }, { opacity: 1 }], MOVE_DURATION),
+          )
         }
       })
       before.boxes.forEach((box, id) => {
         if (!after.boxes.has(id) && isOnScreen(box, 0, view.height)) {
-          animateGoneCard(id, box, layout, (p) => closingGapAt(id, before, after, tracks, view, layout.gap, p))
+          animations.push(
+            ...animateGoneCard(id, box, layout, (p) => closingGapAt(id, before, after, tracks, view, layout.gap, p)),
+          )
         }
       })
     }
   })
 
   const cleanUp = () => {
+    // a finished animation would be applied again to a card with the same name
+    animations.forEach((animation) => animation.cancel())
     prepared.forEach(clean)
     styles.remove()
   }
