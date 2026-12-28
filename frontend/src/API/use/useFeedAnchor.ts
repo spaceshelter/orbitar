@@ -1,4 +1,15 @@
-import { FeedCards, isOnScreen } from './feedCards'
+import { MutableRefObject, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigationType } from 'react-router-dom'
+
+import { flushSync } from 'react-dom'
+
+import { useAppState } from '../../AppState/AppState'
+import { extractPost } from '../../Components/ReloadOnUpdate'
+import { scrollUnderTopbar } from '../../Utils/utils'
+import { cardId, feedCardElements, FeedCards, isOnScreen, readFeedCards } from './feedCards'
+
+/** Shows the fresh feed by calling `update`. */
+export type ApplyFresh = (update: () => void) => void
 
 /** What stays in place when the fresh feed replaces the cached one. */
 export type Anchor = { keep: 'top' | 'bottom' | 'underTopbar'; id: number } | { keep: 'pageTop' }
@@ -34,4 +45,75 @@ export function findAnchor(
   }
   const box = old.boxes.get(above)
   return { keep: box && isOnScreen(box, view.top, view.bottom) ? 'bottom' : 'underTopbar', id: above }
+}
+
+function scrollToAnchor(anchor: Anchor, old: FeedCards) {
+  if (anchor.keep === 'pageTop') {
+    window.scrollTo({ top: 0 })
+    return
+  }
+  const { id, keep } = anchor
+  if (keep === 'underTopbar') {
+    const card = feedCardElements().find((element) => cardId(element) === id)
+    if (card) {
+      scrollUnderTopbar(card)
+    }
+    return
+  }
+  const before = old.boxes.get(id)
+  const after = readFeedCards().boxes.get(id)
+  if (before && after) {
+    window.scrollBy(0, after[keep] - before[keep])
+  }
+}
+
+/** Shows the fresh feed and scrolls so that the opened post, or the one above it, stays in place. */
+function swapFeed(openedId: number, update: () => void) {
+  const old = readFeedCards()
+  // the new cards have to be in the page before they can be measured
+  flushSync(update)
+  const view = { top: document.getElementById('topbar')?.offsetHeight || 0, bottom: window.innerHeight }
+  const anchor = findAnchor(openedId, old, readFeedCards().order, view)
+  if (anchor) {
+    scrollToAnchor(anchor, old)
+  }
+}
+
+/**
+ * After going back from a post to the feed, keeps that post in place when the fresh feed replaces the cached one.
+ * Pass the result to `useFeed`.
+ */
+export function useFeedAnchor(): MutableRefObject<ApplyFresh | undefined> {
+  const { previousPath } = useAppState()
+  const { key } = useLocation()
+  const navigationType = useNavigationType()
+
+  // only for the history entry this feed was opened with, and only for its first fresh feed
+  const [opened] = useState(() => ({
+    id: navigationType === 'POP' ? extractPost(previousPath.current || '') : null,
+    key,
+  }))
+
+  const applyFresh = useRef<ApplyFresh>()
+  applyFresh.current = (update) => {
+    const openedId = opened.key === key ? opened.id : null
+    opened.id = null
+
+    const { order } = readFeedCards()
+    if (openedId === null || (order.length > 0 && !order.includes(openedId))) {
+      update()
+      return
+    }
+    swapFeed(openedId, update)
+  }
+
+  useEffect(
+    () => () => {
+      // a response that arrives later must not scroll the next page
+      applyFresh.current = undefined
+    },
+    [],
+  )
+
+  return applyFresh
 }

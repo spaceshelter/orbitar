@@ -1,5 +1,24 @@
+import React from 'react'
+
+import { createRoot, Root } from 'react-dom/client'
+import { act } from 'react-dom/test-utils'
+
+import { scrollUnderTopbar } from '../../Utils/utils'
 import { FeedCards } from './feedCards'
-import { findAnchor } from './useFeedAnchor'
+import { ApplyFresh, findAnchor, useFeedAnchor } from './useFeedAnchor'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const mockAppState: { previousPath: { current?: string } } = { previousPath: {} }
+let mockNavigationType = 'POP'
+let mockLocation = { key: 'feed' }
+
+jest.mock('../../AppState/AppState', () => ({ useAppState: () => mockAppState }))
+jest.mock('react-router-dom', () => ({
+  useLocation: () => mockLocation,
+  useNavigationType: () => mockNavigationType,
+}))
+jest.mock('../../Utils/utils', () => ({ scrollUnderTopbar: jest.fn() }))
 
 const view = { top: 59, bottom: 800 }
 
@@ -52,5 +71,141 @@ describe('findAnchor', () => {
 
   test('shows the top of the page when there is no cached feed and the post is gone', () => {
     expect(findAnchor(3, feed([]), [4], view)).toEqual({ keep: 'pageTop' })
+  })
+})
+
+describe('useFeedAnchor', () => {
+  type Card = [id: number, top: number, bottom: number]
+  const cached: Card[] = [
+    [1, 60, 236],
+    [2, 300, 500],
+    [3, 564, 900],
+  ]
+  let container: HTMLDivElement
+  let feedElement: HTMLDivElement
+  let root: Root
+  let apply: { current?: ApplyFresh }
+
+  const show = (cards: Card[]) => {
+    feedElement.innerHTML = ''
+    cards.forEach(([id, top, bottom]) => {
+      const card = feedElement.appendChild(document.createElement('div'))
+      card.dataset.postId = String(id)
+      card.getBoundingClientRect = () => ({ left: 0, right: 500, top, bottom, height: bottom - top }) as DOMRect
+    })
+  }
+
+  const Feed = () => {
+    apply = useFeedAnchor()
+    return null
+  }
+  const render = () => act(() => root.render(<Feed />))
+  const freshFeed = (cards: Card[]) => {
+    const update = jest.fn(() => show(cards))
+    act(() => apply.current?.(update))
+    expect(update).toHaveBeenCalledTimes(1)
+  }
+
+  beforeEach(() => {
+    mockAppState.previousPath.current = '/s/site/p2'
+    mockNavigationType = 'POP'
+    mockLocation = { key: 'feed' }
+    window.scrollBy = jest.fn()
+    window.scrollTo = jest.fn()
+    ;(scrollUnderTopbar as jest.Mock).mockClear()
+    container = document.body.appendChild(document.createElement('div'))
+    feedElement = document.body.appendChild(document.createElement('div'))
+    root = createRoot(container)
+    show(cached)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    document.body.innerHTML = ''
+  })
+
+  const expectNoScrolling = () => {
+    expect(window.scrollBy).not.toHaveBeenCalled()
+    expect(window.scrollTo).not.toHaveBeenCalled()
+    expect(scrollUnderTopbar).not.toHaveBeenCalled()
+  }
+
+  test('keeps the opened post in place', () => {
+    render()
+    freshFeed([
+      [3, 60, 396],
+      [1, 460, 636],
+      [2, 700, 900],
+    ])
+    expect(window.scrollBy).toHaveBeenCalledWith(0, 400)
+  })
+
+  test('keeps the bottom edge of the post above', () => {
+    render()
+    freshFeed([
+      [3, 60, 260],
+      [1, 324, 500],
+    ])
+    expect(window.scrollBy).toHaveBeenCalledWith(0, 264)
+  })
+
+  test('shows the top of the page when no post above is left', () => {
+    render()
+    freshFeed([[3, 60, 260]])
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0 })
+  })
+
+  test('shows the opened post under the top bar when there is no cached feed', () => {
+    show([])
+    render()
+    freshFeed([
+      [1, 60, 236],
+      [2, 300, 500],
+    ])
+    expect(scrollUnderTopbar).toHaveBeenCalledWith(feedElement.children[1])
+  })
+
+  test('does nothing unless we came back', () => {
+    mockNavigationType = 'PUSH'
+    render()
+    freshFeed([[2, 700, 900]])
+    expectNoScrolling()
+  })
+
+  test("does nothing when the previous page wasn't a post", () => {
+    mockAppState.previousPath.current = '/u/someone'
+    render()
+    freshFeed([[2, 700, 900]])
+    expectNoScrolling()
+  })
+
+  test("does nothing when the post wasn't in this feed", () => {
+    mockAppState.previousPath.current = '/p77'
+    render()
+    freshFeed([[2, 700, 900]])
+    expectNoScrolling()
+  })
+
+  test('works once', () => {
+    render()
+    freshFeed([[2, 700, 900]])
+    ;(window.scrollBy as jest.Mock).mockClear()
+    freshFeed([[2, 100, 300]])
+    expectNoScrolling()
+  })
+
+  test('opens another page of the feed normally after a failed request', () => {
+    render()
+    mockLocation = { key: 'page 2' }
+    render()
+    freshFeed([[2, 700, 900]])
+    expectNoScrolling()
+  })
+
+  test('ignores a response that arrives after leaving the feed', () => {
+    render()
+    act(() => root.unmount())
+    expect(apply.current).toBeUndefined()
+    root = createRoot(container)
   })
 })
