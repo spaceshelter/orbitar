@@ -1,4 +1,4 @@
-import { CardBox, FeedCards, isOnScreen } from './feedCards'
+import { CardBox, cardId, feedCardElements, FeedCards, isOnScreen, readFeedCards } from './feedCards'
 
 export type View = { width: number; height: number }
 
@@ -118,4 +118,201 @@ export function closingGapAt(
   const height = ((box?.height || 0) + gap) * (1 - easeInOut(p))
   const top = above?.bottom ?? (below ? below.top - height : (box?.top || 0) - PAD)
   return { top, bottom: below?.top ?? top + height }
+}
+
+const MOVE_DURATION = 250
+const SWITCH_OFF_DURATION = 150
+const STEPS = 40
+/** Height of the line that a post gone from the page turns into. */
+const LINE = 2
+
+// not in the DOM types of our TypeScript version yet
+type ViewTransition = { ready: Promise<void>; finished: Promise<void>; skipTransition: () => void }
+type ViewTransitionDocument = { startViewTransition?: (update: () => void) => ViewTransition }
+
+type Layout = { gap: number; side: number }
+
+/** Moments from 0 to 1 */
+const moments = Array.from({ length: STEPS + 1 }, (_, step) => step / STEPS)
+
+const rgb = (color: string) => (color.match(/[\d.]+/g) || ['0', '0', '0']).slice(0, 3).join(', ')
+
+const group = (id: number) => `::view-transition-group(post-${id})`
+
+function animatePart(pseudoElement: string, keyframes: Keyframe[], duration: number) {
+  document.documentElement.animate(keyframes, { duration, fill: 'both', easing: 'linear', pseudoElement })
+}
+
+function readLayout(card: HTMLElement): Layout {
+  const { left, right } = card.getBoundingClientRect()
+  return {
+    gap: parseFloat(getComputedStyle(card).marginBottom) || 0,
+    // a card must not get wider than the window
+    side: Math.max(0, Math.min(PAD, left, document.documentElement.clientWidth - right)),
+  }
+}
+
+/** Names a card and gives it a background. The gap below it becomes a part of the card, the text doesn't move. */
+function prepareCard(card: HTMLElement, { gap, side }: Layout) {
+  card.style.setProperty('view-transition-name', `post-${cardId(card)}`)
+  card.style.margin = `${-PAD}px ${-side}px ${PAD}px`
+  card.style.padding = `${PAD}px ${side}px ${gap - PAD}px`
+  card.style.backgroundColor = `rgba(${rgb(getComputedStyle(document.body).backgroundColor)}, 0.8)`
+}
+
+function clean(element: HTMLElement) {
+  ;['view-transition-name', 'margin', 'padding', 'background-color'].forEach((name) =>
+    element.style.removeProperty(name),
+  )
+}
+
+/** Styles that don't change during the animation. */
+function transitionStyles(before: FeedCards, after: FeedCards, tracks: Map<number, Track>): string {
+  const background = `rgb(${rgb(getComputedStyle(document.body).backgroundColor)})`
+  const styles = [
+    '::view-transition-group(*) { animation: none }',
+    '::view-transition-old(*) { animation: none; opacity: 0 }',
+    '::view-transition-new(*) { animation: none; opacity: 1 }',
+    '::view-transition-group(root) { z-index: 0 }',
+    '::view-transition-group(topbar) { z-index: 2000 }',
+  ]
+  stackOrder(before, after, tracks).forEach((layer, id) => {
+    const track = tracks.get(id)
+    const isSolid = !!track && !!before.boxes.get(id) && !moves(track)
+    styles.push(`${group(id)} { z-index: ${layer}; ${isSolid ? `background-color: ${background}` : ''} }`)
+    if (!track) {
+      styles.push(`${group(id)} { transform-origin: top center }`)
+      styles.push(`::view-transition-old(post-${id}) { opacity: 1; background-color: ${background} }`)
+    }
+  })
+  return styles.join('\n')
+}
+
+function animateCard(id: number, box: CardBox, track: Track, side: number) {
+  const keyframes = moments.map((p) => {
+    const { x, y } = trackAt(track, p)
+    const { blur, dy, alpha } = shadowAt(x)
+    return {
+      transform: `translate(${box.left - side + x}px, ${y - PAD}px)`,
+      boxShadow: `0 ${dy}px ${blur}px rgba(0, 0, 0, ${alpha})`,
+    }
+  })
+  animatePart(group(id), keyframes, MOVE_DURATION)
+}
+
+/** A post gone from the page collapses to a line, which then shrinks to a dot, like an old TV switching off. */
+function animateGoneCard(
+  id: number,
+  box: CardBox,
+  { gap, side }: Layout,
+  closingGap: (p: number) => { top: number; bottom: number },
+) {
+  const duration = MOVE_DURATION + SWITCH_OFF_DURATION
+  const moved = MOVE_DURATION / duration
+  const ink = rgb(getComputedStyle(document.body).color)
+  const place = (y: number, height: number, width = 1) =>
+    `translate(${box.left - side}px, ${y}px) scale(${width}, ${height / (box.height + gap)})`
+  // the line ends up in the middle between the texts
+  const lineTop = closingGap(1).top - (gap / 2 - PAD)
+
+  const collapse = moments.map((p) => {
+    const { top, bottom } = closingGap(p)
+    return {
+      offset: p * moved,
+      transform: place(top - (gap / 2 - PAD) * easeInOut(p), Math.max(LINE, bottom - top)),
+      backgroundColor: `rgba(${ink}, ${Math.max(0, (p - 0.92) / 0.08) * 0.35})`,
+      opacity: 1,
+    }
+  })
+  const switchOff = [
+    { offset: moved + (1 - moved) * 0.75, transform: place(lineTop, LINE, 0.008), opacity: 1 },
+    { offset: 1, transform: place(lineTop, LINE, 0.004), opacity: 0 },
+  ].map((keyframe) => ({ ...keyframe, backgroundColor: `rgba(${ink}, 1)` }))
+  animatePart(group(id), [...collapse, ...switchOff], duration)
+
+  const text = [
+    { offset: 0, opacity: 1 },
+    { offset: 0.92 * moved, opacity: 1 },
+    { offset: moved, opacity: 0 },
+    { offset: 1, opacity: 0 },
+  ]
+  animatePart(`::view-transition-old(post-${id})`, text, duration)
+}
+
+/**
+ * Animates the cards of the feed from their old places to the new ones.
+ * @param swap shows the new feed and corrects the scroll position; called when the browser is ready for it
+ * @returns null if there is no animation: not supported or not wanted by the user. `swap` isn't called then.
+ */
+export function startFeedTransition(swap: () => void): { skip: () => void } | null {
+  const viewDocument = document as unknown as ViewTransitionDocument
+  const cards = feedCardElements()
+  if (
+    !viewDocument.startViewTransition ||
+    !cards.length ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    return null
+  }
+
+  const layout = readLayout(cards[0])
+  const prepared = new Set<HTMLElement>()
+  const prepareCards = () =>
+    feedCardElements()
+      .filter((card) => !prepared.has(card))
+      .forEach((card) => {
+        prepareCard(card, layout)
+        prepared.add(card)
+      })
+  prepareCards()
+  const topbar = document.getElementById('topbar')
+  if (topbar) {
+    topbar.style.setProperty('view-transition-name', 'topbar')
+    prepared.add(topbar)
+  }
+
+  const styles = document.createElement('style')
+  let animate: () => void = () => undefined
+
+  const transition = viewDocument.startViewTransition(() => {
+    const before = readFeedCards()
+    swap()
+    prepareCards()
+    const after = readFeedCards()
+    const view = { width: document.documentElement.clientWidth, height: window.innerHeight }
+    const tracks = planTracks(before, after, view, layout.gap)
+
+    styles.textContent = transitionStyles(before, after, tracks)
+    document.head.appendChild(styles)
+
+    animate = () => {
+      after.boxes.forEach((box, id) => {
+        const track = tracks.get(id)
+        if (track) {
+          animateCard(id, box, track, layout.side)
+        }
+        if (!before.boxes.has(id)) {
+          animatePart(`::view-transition-new(post-${id})`, [{ opacity: 0 }, { opacity: 1 }], MOVE_DURATION)
+        }
+      })
+      before.boxes.forEach((box, id) => {
+        if (!after.boxes.has(id) && isOnScreen(box, 0, view.height)) {
+          animateGoneCard(id, box, layout, (p) => closingGapAt(id, before, after, tracks, view, layout.gap, p))
+        }
+      })
+    }
+  })
+
+  const cleanUp = () => {
+    prepared.forEach(clean)
+    styles.remove()
+  }
+  // not ready means that the browser has skipped the animation, e.g. in a background tab
+  transition.ready.then(
+    () => animate(),
+    () => undefined,
+  )
+  transition.finished.then(cleanUp, cleanUp)
+
+  return { skip: () => transition.skipTransition() }
 }

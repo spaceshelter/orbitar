@@ -7,6 +7,7 @@ import { useAppState } from '../../AppState/AppState'
 import { extractPost } from '../../Components/ReloadOnUpdate'
 import { scrollUnderTopbar } from '../../Utils/utils'
 import { cardId, feedCardElements, FeedCards, isOnScreen, readFeedCards } from './feedCards'
+import { startFeedTransition } from './feedTransition'
 
 /** Shows the fresh feed by calling `update`. */
 export type ApplyFresh = (update: () => void) => void
@@ -94,6 +95,7 @@ export function useFeedAnchor(): MutableRefObject<ApplyFresh | undefined> {
     key,
   }))
 
+  const transition = useRef<ReturnType<typeof startFeedTransition>>(null)
   const applyFresh = useRef<ApplyFresh>()
   applyFresh.current = (update) => {
     const openedId = opened.key === key ? opened.id : null
@@ -104,13 +106,23 @@ export function useFeedAnchor(): MutableRefObject<ApplyFresh | undefined> {
       update()
       return
     }
-    swapFeed(openedId, update)
+    const swap = () => {
+      // the animation starts with a delay, the user may have left the feed by then
+      if (applyFresh.current) {
+        swapFeed(openedId, update)
+      }
+    }
+    transition.current = order.length > 0 ? startFeedTransition(swap) : null
+    if (!transition.current) {
+      swap()
+    }
   }
 
   useEffect(
     () => () => {
       // a response that arrives later must not scroll the next page
       applyFresh.current = undefined
+      transition.current?.skip()
     },
     [],
   )

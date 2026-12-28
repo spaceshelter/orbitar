@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 
 import { scrollUnderTopbar } from '../../Utils/utils'
 import { FeedCards } from './feedCards'
+import { startFeedTransition } from './feedTransition'
 import { ApplyFresh, findAnchor, useFeedAnchor } from './useFeedAnchor'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -18,6 +19,7 @@ jest.mock('react-router-dom', () => ({
   useLocation: () => mockLocation,
   useNavigationType: () => mockNavigationType,
 }))
+jest.mock('./feedTransition', () => ({ startFeedTransition: jest.fn() }))
 jest.mock('../../Utils/utils', () => ({ scrollUnderTopbar: jest.fn() }))
 
 const view = { top: 59, bottom: 800 }
@@ -110,6 +112,7 @@ describe('useFeedAnchor', () => {
     mockAppState.previousPath.current = '/s/site/p2'
     mockNavigationType = 'POP'
     mockLocation = { key: 'feed' }
+    ;(startFeedTransition as jest.Mock).mockReset().mockReturnValue(null)
     window.scrollBy = jest.fn()
     window.scrollTo = jest.fn()
     ;(scrollUnderTopbar as jest.Mock).mockClear()
@@ -207,5 +210,52 @@ describe('useFeedAnchor', () => {
     act(() => root.unmount())
     expect(apply.current).toBeUndefined()
     root = createRoot(container)
+  })
+
+  describe('with animation', () => {
+    const skip = jest.fn()
+    let swap: () => void
+
+    beforeEach(() => {
+      skip.mockClear()
+      ;(startFeedTransition as jest.Mock).mockImplementation((callback: () => void) => {
+        swap = callback
+        return { skip }
+      })
+    })
+
+    test('swaps the feed when the animation is ready', () => {
+      render()
+      const update = jest.fn(() => show([[2, 700, 900]]))
+      act(() => apply.current?.(update))
+      expect(update).not.toHaveBeenCalled()
+      act(() => swap())
+      expect(update).toHaveBeenCalledTimes(1)
+      expect(window.scrollBy).toHaveBeenCalledWith(0, 400)
+    })
+
+    test("doesn't animate when there is no cached feed", () => {
+      show([])
+      render()
+      freshFeed([[2, 700, 900]])
+      expect(startFeedTransition).not.toHaveBeenCalled()
+    })
+
+    test('stops the animation when leaving the feed', () => {
+      render()
+      act(() => apply.current?.(jest.fn()))
+      act(() => root.unmount())
+      expect(skip).toHaveBeenCalled()
+      root = createRoot(container)
+    })
+
+    test("doesn't scroll the next page when the feed is left before the swap", () => {
+      render()
+      act(() => apply.current?.(() => show([[2, 700, 900]])))
+      act(() => root.unmount())
+      act(() => swap())
+      expectNoScrolling()
+      root = createRoot(container)
+    })
   })
 })

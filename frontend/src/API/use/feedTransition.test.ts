@@ -1,5 +1,5 @@
 import { FeedCards } from './feedCards'
-import { closingGapAt, planTracks, shadowAt, stackOrder, Track, trackAt } from './feedTransition'
+import { closingGapAt, planTracks, shadowAt, stackOrder, startFeedTransition, Track, trackAt } from './feedTransition'
 
 const view = { width: 1280, height: 800 }
 const GAP = 64
@@ -198,5 +198,159 @@ describe('closingGapAt', () => {
       [3, 264],
     ])
     expect(gapAt(before, after, 1)).toEqual({ top: 248, bottom: 248 })
+  })
+})
+
+describe('startFeedTransition', () => {
+  const setProperty = CSSStyleDeclaration.prototype.setProperty
+  const removeProperty = CSSStyleDeclaration.prototype.removeProperty
+  // jsdom doesn't know view-transition-name and drops it
+  let names: Map<CSSStyleDeclaration, string>
+  const nameOf = (element: HTMLElement) => names.get(element.style)
+
+  const animate = jest.fn()
+  const skipTransition = jest.fn()
+  let finish: () => void
+  let isReady: boolean
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve))
+
+  const addCard = (parent: Element, id: number, top: number) => {
+    const card = parent.appendChild(document.createElement('div'))
+    card.dataset.postId = String(id)
+    card.getBoundingClientRect = () => ({ left: 240, right: 1024, top, bottom: top + 200, height: 200 }) as DOMRect
+    return card
+  }
+  const pseudoElements = () => animate.mock.calls.map(([, options]) => options.pseudoElement)
+
+  let topbar: HTMLElement
+  let first: HTMLElement
+  let second: HTMLElement
+  let nested: HTMLElement
+
+  beforeEach(() => {
+    names = new Map()
+    CSSStyleDeclaration.prototype.setProperty = function (name: string, value: string | null) {
+      if (name === 'view-transition-name') {
+        names.set(this, value || '')
+      } else {
+        setProperty.call(this, name, value)
+      }
+    }
+    CSSStyleDeclaration.prototype.removeProperty = function (name: string) {
+      if (name === 'view-transition-name') {
+        names.delete(this)
+      }
+      return removeProperty.call(this, name)
+    }
+    animate.mockClear()
+    skipTransition.mockClear()
+    Element.prototype.animate = animate
+    isReady = true
+    window.matchMedia = jest.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia
+    Object.assign(document, {
+      startViewTransition: jest.fn((callback: () => void) => {
+        callback()
+        return {
+          ready: isReady ? Promise.resolve() : Promise.reject(new Error('skipped')),
+          finished: new Promise<void>((resolve) => (finish = resolve)),
+          skipTransition,
+        }
+      }),
+    })
+
+    topbar = document.body.appendChild(document.createElement('div'))
+    topbar.id = 'topbar'
+    first = addCard(document.body, 1, 100)
+    second = addCard(document.body, 2, 364)
+    nested = addCard(first, 2, 150)
+  })
+
+  afterEach(() => {
+    CSSStyleDeclaration.prototype.setProperty = setProperty
+    CSSStyleDeclaration.prototype.removeProperty = removeProperty
+    delete (document as { startViewTransition?: unknown }).startViewTransition
+    document.body.innerHTML = ''
+    document.head.innerHTML = ''
+  })
+
+  const expectClean = () => {
+    expect(names.size).toBe(0)
+    ;[topbar, first, second, nested].forEach((element) => expect(element.style.cssText).toBe(''))
+    expect(document.head.querySelector('style')).toBeNull()
+  }
+
+  test('returns null without browser support', () => {
+    delete (document as { startViewTransition?: unknown }).startViewTransition
+    const swap = jest.fn()
+    expect(startFeedTransition(swap)).toBeNull()
+    expect(swap).not.toHaveBeenCalled()
+  })
+
+  test('returns null with reduced motion', () => {
+    window.matchMedia = jest.fn(() => ({ matches: true })) as unknown as typeof window.matchMedia
+    const swap = jest.fn()
+    expect(startFeedTransition(swap)).toBeNull()
+    expect(swap).not.toHaveBeenCalled()
+  })
+
+  test('names every card and the top bar once', () => {
+    startFeedTransition(() => {
+      expect(nameOf(first)).toBe('post-1')
+      expect(nameOf(second)).toBe('post-2')
+      expect(nameOf(topbar)).toBe('topbar')
+      expect(nameOf(nested)).toBeUndefined()
+    })
+    expect.assertions(4)
+  })
+
+  test('also names cards that are new after the swap', () => {
+    let fresh: HTMLElement | undefined
+    startFeedTransition(() => {
+      fresh = addCard(document.body, 3, 628)
+    })
+    expect(fresh && nameOf(fresh)).toBe('post-3')
+  })
+
+  test('animates the cards that stay and the ones that are gone', async () => {
+    startFeedTransition(() => {
+      second.remove()
+      addCard(document.body, 3, 364)
+    })
+    await flush()
+    expect(pseudoElements()).toEqual(
+      expect.arrayContaining([
+        '::view-transition-group(post-1)',
+        '::view-transition-group(post-2)',
+        '::view-transition-old(post-2)',
+        '::view-transition-group(post-3)',
+        '::view-transition-new(post-3)',
+      ]),
+    )
+  })
+
+  test('cleans up when finished', async () => {
+    startFeedTransition(jest.fn())
+    await flush()
+    expect(names.size).toBe(3)
+    finish()
+    await flush()
+    expectClean()
+  })
+
+  test('cleans up and still swaps when the browser skips the animation', async () => {
+    isReady = false
+    const swap = jest.fn()
+    startFeedTransition(swap)
+    finish()
+    await flush()
+    expect(swap).toHaveBeenCalledTimes(1)
+    expect(animate).not.toHaveBeenCalled()
+    expectClean()
+  })
+
+  test('can be skipped', () => {
+    startFeedTransition(jest.fn())?.skip()
+    expect(skipTransition).toHaveBeenCalled()
   })
 })
