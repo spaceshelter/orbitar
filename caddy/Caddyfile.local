@@ -12,7 +12,7 @@ http://{$SERVER_DOMAIN} {
   # idiod.video proxy
   handle_path /upload {
     rewrite * /api/upload.php
-    reverse_proxy {$MEDIA_HOSTING_URL} {
+    reverse_proxy {$MEDIA_UPLOAD_URL} {
       header_up Host {upstream_hostport}
       header_up +authorization "Client-ID {$MEDIA_HOSTING_CLIENT_ID}"
       header_up -origin
